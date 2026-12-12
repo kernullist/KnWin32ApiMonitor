@@ -23,6 +23,7 @@ function load(name)
 const { TraceIngestState, TraceIngestClient, traceDisplayByteLimit } = load("traceIngestProtocol");
 const { createTraceEventFromAgentApiCall } = load("traceConversion");
 const { summarizeTraceCounts } = load("traceCounters");
+const { buildJsonl } = load("session");
 function source(sequence)
 {
     return { schemaVersion: "0.1.0", operationId: "ingest", messageType: "api_call", sequence,
@@ -44,7 +45,7 @@ function apply(request)
     assert.ok(delta);
     window = delta.replace ? Array.from(delta.events) : window.slice(delta.evictCount).concat(Array.from(delta.events));
     assert.ok(window.length <= 5000);
-    assert.equal(delta.estimatedSessionBytes, window.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)), 0));
+    assert.equal(delta.estimatedSessionBytes, Buffer.byteLength(buildJsonl(window)));
     return delta;
 }
 apply({ epoch: 1, sequence: 1, command: { type: "reset" } });
@@ -122,5 +123,78 @@ client.receive(finalDelta);
 assert.equal(patches.length, 1, "duplicate ACK must not duplicate rows");
 assert.equal(await client.submit({ type: "enqueue-events", chunks: [] }, oldEpoch), false);
 client.abort();
+assert.deepEqual(errors, []);
+
+const replayWorker = new TraceIngestState();
+const requests = [];
+let displayed;
+const replayClient = new TraceIngestClient((request) => requests.push(request), (patch) =>
+{
+    displayed = patch;
+}, (message) => errors.push(message));
+const acknowledge = () => replayClient.receive(replayWorker.apply(requests.shift()));
+const initial = replayClient.submit({ type: "replace", events: [selected] });
+acknowledge();
+assert.equal(await initial, true);
+const original = displayed;
+const result = { success: true, session: { success: true, traceEventCount: 5001 },
+    traceEvents: [{ ...selected, eventId: 12 }] };
+for (const failure of [{ ...result, success: false }, { ...result, session: { success: false } }])
+{
+    assert.equal(await replayClient.replay(async () => failure), failure);
+}
+await assert.rejects(replayClient.replay(async () =>
+{
+    throw new Error("Replay read failed");
+}), /Replay read failed/);
+await assert.rejects(replayClient.replay(async () => result, 13), /requested event/);
+for (const invalid of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+{
+    await assert.rejects(replayClient.replay(() => assert.fail("Invalid ID reached native replay"), invalid), /Invalid replay/);
+}
+assert.equal(displayed, original, "failed replay must preserve the current window");
+assert.equal(requests.length, 0, "failed replay must not reset the worker");
+assert.equal(replayClient.epoch, original.epoch);
+
+const deferred = Promise.withResolvers();
+const failedRead = replayClient.replay(() => deferred.promise);
+const cancelled = replayClient.submit({ type: "reset" });
+acknowledge();
+assert.equal(await cancelled, true);
+deferred.reject(new Error("stale read failure"));
+assert.equal(await failedRead, null);
+
+const delayed = Promise.withResolvers();
+const stale = replayClient.replay(() => delayed.promise);
+const clear = replayClient.submit({ type: "reset" });
+acknowledge();
+assert.equal(await clear, true);
+delayed.resolve(result);
+assert.equal(await stale, null);
+assert.equal(displayed.events.length, 0);
+assert.equal(requests.length, 0);
+
+const older = Promise.withResolvers();
+const otherReplay = replayClient.replay(() => older.promise);
+const current = replayClient.replay(async () => result, 12);
+await new Promise(setImmediate);
+older.resolve(result);
+assert.equal(await otherReplay, null);
+assert.equal(requests.length, 1);
+assert.equal(displayed.events.length, 0, "replacement waits for acknowledgement");
+acknowledge();
+assert.equal(await current, result);
+assert.equal(displayed.selectedEventId, 12);
+assert.equal(displayed.totalCapturedEvents, 5001);
+assert.equal(displayed.estimatedSessionBytes, Buffer.byteLength(buildJsonl(result.traceEvents)));
+const losingReplay = replayClient.replay(async () => result);
+await new Promise(setImmediate);
+const supersede = replayClient.submit({ type: "reset" });
+acknowledge();
+acknowledge();
+assert.equal(await losingReplay, null);
+assert.equal(await supersede, true);
+assert.equal(displayed.events.length, 0);
+replayClient.abort();
 assert.deepEqual(errors, []);
 console.log("Trace ingest passed: 200000 rows, bounded delta/bytes, replacement, duplicate/stale ACK, coalesced reset storm.");

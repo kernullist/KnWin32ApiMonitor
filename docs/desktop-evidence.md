@@ -23,7 +23,12 @@ python -X utf8 tools/readiness/desktop_evidence.py --check build/desktop-evidenc
 python -X utf8 tools/readiness/verify_desktop_evidence.py --evidence build/desktop-evidence-<id>/x64
 ```
 
-The default Node executable is the pinned Node 24 installation under `build/deps`.
+The probe looks for Debug native tools in the directories populated by
+`Build.ps1` (`build/native` and `build/native-win32`). It accepts the older
+`native-msvc` and `native-msvc-x86` directories if the corresponding Debug
+directory is absent. The default Node executable is the pinned Node 24
+installation under `build/deps`. To use a matching Node installation on PATH,
+pass `--node (Get-Command node.exe).Source` in PowerShell.
 `--architecture x64` or `x86` is useful while diagnosing a failure, but readiness
 requires one successful evidence set containing both architectures. Supply it to
 `technical_gate.py --desktop <directory>` with the other evidence inputs.

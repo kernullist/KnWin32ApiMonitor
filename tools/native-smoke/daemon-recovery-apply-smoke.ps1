@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "daemon-recovery-fixture.ps1")
 
 function Get-DeadPid
 {
@@ -51,6 +52,7 @@ function Write-DaemonRecord
         durationMs = 30000
     }
 
+    $record.knapmPath = New-KnMonDaemonFixture -RuntimeDir $RuntimeDir -FixturePath $KnapmPath -Record $record
     $recordPath = Join-Path $sessionsDir "$SessionId.json"
     $recordJson = $record | ConvertTo-Json -Depth 8
     [System.IO.File]::WriteAllText(($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($recordPath)), $recordJson, (New-Object System.Text.UTF8Encoding($false)))
@@ -150,9 +152,12 @@ if (Test-Path -LiteralPath $orphanRiskRecord)
     throw "Recovery apply did not remove orphan-risk registry record."
 }
 
-if (-not (Test-Path -LiteralPath $fixturePath))
+foreach ($sessionId in "apply-daemon-crashed", "apply-writer-crashed", "apply-orphan-risk")
 {
-    throw "Recovery apply deleted KNAPM fixture data."
+    if (-not (Test-Path -LiteralPath (Join-Path $runtimeDir "$sessionId.knapm\manifest.json") -PathType Leaf))
+    {
+        throw "Recovery apply deleted KNAPM fixture data for $sessionId."
+    }
 }
 
 if ($null -eq (Get-Process -Id $PID -ErrorAction SilentlyContinue))

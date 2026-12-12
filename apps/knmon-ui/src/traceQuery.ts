@@ -10,6 +10,9 @@ export type TraceQueryField =
   | "tag"
   | "returnValue"
   | "error"
+  | "errorKind"
+  | "errorCode"
+  | "errorMessage"
   | "argument"
   | "durationUs"
   | "decodeStatus";
@@ -22,6 +25,7 @@ export type TraceQueryOperator =
   | "exists"
   | "missing"
   | "greater_than"
+  | "greater_or_equal"
   | "less_than";
 
 export type TraceQueryMatchMode = "all" | "any";
@@ -77,6 +81,9 @@ export const traceQueryFieldOptions: Array<TraceQueryOption<TraceQueryField>> = 
   { id: "tag", label: "Tag" },
   { id: "returnValue", label: "Return" },
   { id: "error", label: "Error" },
+  { id: "errorKind", label: "Error domain" },
+  { id: "errorCode", label: "Error code" },
+  { id: "errorMessage", label: "Error message" },
   { id: "argument", label: "Argument" },
   { id: "durationUs", label: "Duration" },
   { id: "decodeStatus", label: "Decode" }
@@ -90,11 +97,13 @@ export const traceQueryOperatorOptions: Array<TraceQueryOption<TraceQueryOperato
   { id: "exists", label: "exists" },
   { id: "missing", label: "missing" },
   { id: "greater_than", label: "greater than" },
+  { id: "greater_or_equal", label: "at least" },
   { id: "less_than", label: "less than" }
 ];
 
 const valueLessOperators = new Set<TraceQueryOperator>(["exists", "missing"]);
 const numericFields = new Set<TraceQueryField>(["pid", "tid", "relativeTimeMs", "durationUs"]);
+const numericOperators = new Set<TraceQueryOperator>(["greater_than", "greater_or_equal", "less_than"]);
 
 export function operatorNeedsValue(operator: TraceQueryOperator): boolean {
   return !valueLessOperators.has(operator);
@@ -154,6 +163,12 @@ function getStringValues(event: TraceEvent, field: TraceQueryField): string[] {
       return [event.returnValue];
     case "error":
       return event.error ? [event.error.kind, event.error.code, event.error.message] : [];
+    case "errorKind":
+      return event.error ? [event.error.kind] : [];
+    case "errorCode":
+      return event.error ? [event.error.code] : [];
+    case "errorMessage":
+      return event.error ? [event.error.message] : [];
     case "argument":
       return event.arguments.flatMap((argument) => [
         argument.type,
@@ -192,42 +207,59 @@ function validateClause(clause: TraceQueryClause): string | null {
     return "value required";
   }
 
-  if ((clause.operator === "greater_than" || clause.operator === "less_than") && !isNumericTraceQueryField(clause.field)) {
+  if (numericOperators.has(clause.operator) && !isNumericTraceQueryField(clause.field))
+  {
     return "numeric operator requires pid, tid, time, or duration";
   }
 
-  if ((clause.operator === "greater_than" || clause.operator === "less_than") && !Number.isFinite(Number(clause.value))) {
+  if (numericOperators.has(clause.operator) && !Number.isFinite(Number(clause.value)))
+  {
     return "numeric value required";
   }
 
   return null;
 }
 
-function matchClause(event: TraceEvent, clause: TraceQueryClause): boolean {
-  const values = getStringValues(event, clause.field);
-  const normalizedValue = clause.value.trim().toLowerCase();
+function normalizeValue(value: string): string
+{
+  return value.trim().toLowerCase();
+}
 
-  if (clause.operator === "exists") {
+function identityClause(field: TraceQueryField, value: string): Omit<TraceQueryClause, "id">
+{
+  return { field, operator: value.trim() ? "equals" : "missing", value };
+}
+
+function matchClause(event: TraceEvent, clause: TraceQueryClause): boolean
+{
+  if (numericOperators.has(clause.operator))
+  {
+    const numericValue = getNumericValue(event, clause.field);
+    const expectedValue = Number(clause.value);
+    if (numericValue === null || !Number.isFinite(expectedValue))
+    {
+      return false;
+    }
+    if (clause.operator === "greater_or_equal")
+    {
+      return numericValue >= expectedValue;
+    }
+    return clause.operator === "greater_than" ? numericValue > expectedValue : numericValue < expectedValue;
+  }
+
+  const values = getStringValues(event, clause.field);
+  if (clause.operator === "exists")
+  {
     return values.some((value) => value.trim().length > 0);
   }
 
-  if (clause.operator === "missing") {
+  if (clause.operator === "missing")
+  {
     return values.every((value) => value.trim().length === 0);
   }
 
-  if (clause.operator === "greater_than" || clause.operator === "less_than") {
-    const numericValue = getNumericValue(event, clause.field);
-    const expectedValue = Number(clause.value);
-    if (numericValue === null || !Number.isFinite(expectedValue)) {
-      return false;
-    }
-
-    return clause.operator === "greater_than"
-      ? numericValue > expectedValue
-      : numericValue < expectedValue;
-  }
-
-  const normalizedValues = values.map((value) => value.toLowerCase());
+  const normalizedValue = normalizeValue(clause.value);
+  const normalizedValues = values.map(normalizeValue);
   if (clause.operator === "contains") {
     return normalizedValues.some((value) => value.includes(normalizedValue));
   }
@@ -320,13 +352,14 @@ export function buildTraceIssueGroups(events: TraceEvent[], durationThresholdUs:
       upsertIssueGroup(
         groups,
         {
-          id: `error:${event.error.code}:${event.error.message}`,
+          id: JSON.stringify(["error", event.error.kind, normalizeValue(event.error.code), normalizeValue(event.error.message)]),
           kind: "error",
-          label: `${event.error.code} ${event.error.message}`,
-          detail: "Error code and message",
+          label: `${event.error.kind} ${event.error.code} ${event.error.message}`,
+          detail: "Error domain, code and message",
           clauses: [
-            { field: "error", operator: "contains", value: event.error.code },
-            { field: "error", operator: "contains", value: event.error.message }
+            identityClause("errorKind", event.error.kind),
+            identityClause("errorCode", event.error.code),
+            identityClause("errorMessage", event.error.message)
           ]
         },
         event
@@ -335,13 +368,13 @@ export function buildTraceIssueGroups(events: TraceEvent[], durationThresholdUs:
       upsertIssueGroup(
         groups,
         {
-          id: `module-api:${event.module}:${event.api}`,
+          id: JSON.stringify(["module-api", normalizeValue(event.module), normalizeValue(event.api)]),
           kind: "module_api",
           label: `${event.module}!${event.api}`,
           detail: "Erroring module/API pair",
           clauses: [
-            { field: "module", operator: "equals", value: event.module },
-            { field: "api", operator: "equals", value: event.api },
+            identityClause("module", event.module),
+            identityClause("api", event.api),
             { field: "error", operator: "exists", value: "" }
           ]
         },
@@ -349,9 +382,12 @@ export function buildTraceIssueGroups(events: TraceEvent[], durationThresholdUs:
       );
     }
 
-    for (const argument of event.arguments) {
-      if (argument.decodeStatus !== "decoded" && argument.decodeStatus !== "not_captured")
+    const failures = new Set<string>();
+    for (const argument of event.arguments)
+    {
+      if (argument.decodeStatus !== "decoded" && argument.decodeStatus !== "not_captured" && !failures.has(argument.decodeStatus))
       {
+        failures.add(argument.decodeStatus);
         upsertIssueGroup(
           groups,
           {
@@ -372,13 +408,13 @@ export function buildTraceIssueGroups(events: TraceEvent[], durationThresholdUs:
       upsertIssueGroup(
         groups,
         {
-          id: `duration:${threshold}:${event.api}`,
+          id: `duration:${threshold}:${normalizeValue(event.api)}`,
           kind: "duration",
           label: `${event.api} >= ${threshold} us`,
           detail: "High-duration API calls",
           clauses: [
-            { field: "api", operator: "equals", value: event.api },
-            { field: "durationUs", operator: "greater_than", value: String(Math.max(0, threshold - 1)) }
+            identityClause("api", event.api),
+            { field: "durationUs", operator: "greater_or_equal", value: String(threshold) }
           ]
         },
         event

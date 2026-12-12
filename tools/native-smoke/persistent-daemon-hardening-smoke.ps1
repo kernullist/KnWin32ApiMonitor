@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "daemon-recovery-fixture.ps1")
 
 function Wait-SampleReady
 {
@@ -55,7 +56,8 @@ function Wait-DaemonSessionState
     {
         $audit = & $HelperPath daemon-audit --runtime-dir $RuntimeDir | ConvertFrom-Json
         $session = @($audit.sessions) | Where-Object { $_.sessionId -eq $SessionId } | Select-Object -First 1
-        if ($session -and $session.recoveryState -eq $ExpectedState)
+        if ($session -and $session.recoveryState -eq $ExpectedState -and
+            ($ExpectedState -ne "healthy" -or $session.recoveryReason -ne "knapm_path_not_found"))
         {
             return $session
         }
@@ -119,7 +121,9 @@ try
     }
 
     $healthy = Wait-DaemonSessionState -HelperPath $helperPath -RuntimeDir $runtimeDir -SessionId $primary.session.sessionId -ExpectedState "healthy"
-    if ($healthy.recoveryReason -ne "owned" -or -not $healthy.daemonAlive -or -not $healthy.sessionProcessAlive -or -not $healthy.targetAlive -or -not $healthy.knapmValid)
+    if ($healthy.recoveryReason -ne "writer_active_integrity_pending" -or $healthy.recoveryAction -ne "wait" -or
+        -not $healthy.daemonAlive -or -not $healthy.sessionProcessAlive -or -not $healthy.targetAlive -or
+        -not $healthy.knapmExists -or $healthy.knapmValid -ne $false -or $healthy.pruneEligible)
     {
         throw "Healthy daemon audit fields are incomplete."
     }
@@ -198,6 +202,7 @@ try
         startedUtc = "2026-06-10T00:00:00.000Z"
         durationMs = 30000
     }
+    $keepRecord.knapmPath = New-KnMonDaemonFixture -RuntimeDir $runtimeDir -FixturePath $keepRecord.knapmPath -Record $keepRecord
     $keepRecordJson = $keepRecord | ConvertTo-Json -Depth 8
     [System.IO.File]::WriteAllText(($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $sessionsDir "daemon-hardening-keep.json"))), $keepRecordJson, (New-Object System.Text.UTF8Encoding($false)))
 

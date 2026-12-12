@@ -1,20 +1,22 @@
 import type { TraceEvent } from "./types";
 
-export function buildJsonl(events: TraceEvent[]): string {
-  return events
-    .map((event) => JSON.stringify({
-      ...event,
-      bufferPreview: event.bufferPreview ?? ""
-    }))
-    .join("\n");
+export function serializeTraceLine(event: TraceEvent): string
+{
+  return JSON.stringify(event.bufferPreview == null ? { ...event, bufferPreview: "" } : event) + "\n";
+}
+
+export function buildJsonl(events: TraceEvent[]): string
+{
+  return events.map(serializeTraceLine).join("");
 }
 
 export function estimateSessionBytes(events: TraceEvent[]): number {
   return new TextEncoder().encode(buildJsonl(events)).length;
 }
 
-export function downloadJsonl(events: TraceEvent[]): void {
-  const jsonl = `${buildJsonl(events)}\n`;
+export function downloadJsonl(events: TraceEvent[]): void
+{
+  const jsonl = buildJsonl(events);
   const blob = new Blob([jsonl], { type: "application/x-ndjson" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");

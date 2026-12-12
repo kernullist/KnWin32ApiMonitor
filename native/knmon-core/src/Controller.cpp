@@ -4945,8 +4945,13 @@ std::string ApiResultJson(const KnMonTransportRecord& record, const KnMonGenerat
         {
             wchar_t text[2048] = {};
             const DWORD length = FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS,
-                GetModuleHandleW(L"ntdll.dll"), classified.Code, 0, text, static_cast<DWORD>(std::size(text)), nullptr);
+                GetModuleHandleW(L"ntdll.dll"), classified.Code, MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
+                text, static_cast<DWORD>(std::size(text)), nullptr);
             message = length != 0 ? WideToUtf8(text) : "NTSTATUS message unavailable";
+            while (!message.empty() && (message.back() == '\r' || message.back() == '\n' || message.back() == ' '))
+            {
+                message.pop_back();
+            }
         }
     }
     std::ostringstream stream;

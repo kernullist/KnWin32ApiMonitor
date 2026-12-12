@@ -65,18 +65,30 @@ error if no safe slot is available. Saved
 KNAPM files remain available independently of this in-memory history.
 
 The UI advances its native cursor only after the worker's matching epoch/sequence
-ACK is applied. Only one request is in flight; repeated reset/replace requests
+ACK is applied. Only one worker request is in flight. Repeated reset/replace requests
 coalesce to one latest pending replacement. A worker error/deadline closes ingest
 with an explicit diagnostic rather than acknowledging lost data. Native queues
 remain bounded when the renderer is paused. Old epochs, duplicate ACKs and delayed
 replay responses cannot modify a newer view. Clear and new capture start establish
-new epochs; replay pauses live view ingestion.
+new epochs. A folder, catalog or trace-index replay reads and validates the
+replacement before switching epochs. Failed reads and invalid results leave the
+previous rows, selection, drop counts and view mode intact. A newer request or
+Clear invalidates delayed replies. A successful replacement pauses live display
+ingestion once the worker acknowledges the new window.
 
 Workers send only new rows plus an eviction count. The worker retains IDs/byte
 counts instead of a second full display-object array. The renderer retains at
 most 5000 rows and 16 MiB of serialized UTF-8 data; selection is preserved while
 its row remains, with an explicit selected replay event taking precedence. A
-display-window eviction is not presented as a capture transport drop.
+display-window eviction is not presented as a capture transport drop. The
+renderer measures the same UTF-8 JSONL lines that Export saves. Each retained
+row includes an empty string for an absent buffer preview and one LF terminator.
+The byte count covers all retained rows regardless of the current filter.
+
+Issue counts represent distinct calls per decode status. Error groups use the
+domain, code and message together. Timeline ranges include their start and
+exclude their end. The timeline filter uses the same numeric boundaries as
+the bucket calculation, including sub-microsecond offsets.
 
 Tests: `validate-zstd-codec.mjs` uses Node's upstream codec as a separately packaged
 encoder and decoder to check interoperability; `validate-large-replay.mjs` creates a standard-compressed 12000-row

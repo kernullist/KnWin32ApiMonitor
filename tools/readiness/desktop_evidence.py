@@ -73,7 +73,9 @@ def execute_architecture(directory, architecture, node, stack_frames, capture_de
     portable, profile, temporary = (directory / name for name in ("portable", "profile", "tmp"))
     for child in (portable, profile, temporary):
         child.mkdir()
-    triple, native_dir, agent_name = ("x86_64", "native-msvc", "knmon-agent64.dll") if architecture == "x64" else ("i686", "native-msvc-x86", "knmon-agent32.dll")
+    triple, native_dir, agent_name = ("x86_64", "native", "knmon-agent64.dll") if architecture == "x64" else ("i686", "native-win32", "knmon-agent32.dll")
+    if not (ROOT / "build" / native_dir / "Debug").is_dir():
+        native_dir = "native-msvc" if architecture == "x64" else "native-msvc-x86"
     inputs = [ROOT / f"apps/knmon-ui/src-tauri/target/{triple}-pc-windows-msvc/release/knmon-ui.exe",
               *[ROOT / "build" / native_dir / "Debug" / name for name in ("knmon-native-helper.exe", "knmon-collector.exe", agent_name, "knmon-sample-fileio.exe")]]
     binaries = {}

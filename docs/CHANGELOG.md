@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-13 — v0.1.0.5
+
+### Fixed
+
+- Wired the desktop **Open session** folder picker to validated replay. A failed
+  or superseded replay preserves the displayed trace. Index hits reveal the
+  requested row even when earlier display filters would hide it.
+- Aligned issue, thread, highlight and timeline filters with their summaries.
+  Repeated argument failures count once per call and status. Error messages
+  with common prefixes stay separate. Long timelines retain the final bucket.
+- Matched byte accounting to exported JSONL, including missing previews and
+  trailing line feeds. An empty filtered view no longer shows an unrelated row
+  in the inspector. Call Tree identifies the available root calls.
+- Requested English NTSTATUS messages consistently across Windows display
+  languages and removed trailing formatting whitespace.
+- Kept skipped native output when cleaning the UI build. Portable packaging
+  checks the required binary versions and architectures, selects a single x64
+  desktop, and preserves the prior ZIP on packaging failure.
+- Updated daemon test fixtures to match their registry entries. Active writers
+  must report pending integrity until final validation. The desktop evidence
+  runner recognizes the standard native build directories.
+
+See the [release notes](release-notes/v0.1.0.5.md) for verification and limits.
+
 ## 2026-11-21 — v0.1.0.4
 
 ### Fixed

@@ -33,11 +33,53 @@ function Assert-PathInsideRepo
     )
 
     $fullPath = Get-FullPath -Path $Path
-    $fullRepo = Get-FullPath -Path $repoRoot
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $fullRepo = (Get-FullPath -Path $repoRoot).TrimEnd($separator) + $separator
 
     if (!$fullPath.StartsWith($fullRepo, [System.StringComparison]::OrdinalIgnoreCase))
     {
         throw "Refusing to operate outside repository: $fullPath"
+    }
+}
+
+function Assert-KnMonImage
+{
+    param(
+        [string]$Path,
+        [int]$Machine,
+        [string]$ExpectedVersion
+    )
+
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf))
+    {
+        throw "Required image is missing: $Path"
+    }
+    $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($Path))
+    try
+    {
+        if ($reader.BaseStream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D)
+        {
+            throw "Invalid PE header: $Path"
+        }
+        $reader.BaseStream.Position = 0x3C
+        $offset = $reader.ReadUInt32()
+        if ($offset -gt $reader.BaseStream.Length - 24)
+        {
+            throw "Invalid PE offset: $Path"
+        }
+        $reader.BaseStream.Position = $offset
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $Machine)
+        {
+            throw "Unexpected PE signature or architecture: $Path"
+        }
+    }
+    finally
+    {
+        $reader.Dispose()
+    }
+    if ($ExpectedVersion -and [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -ne $ExpectedVersion)
+    {
+        throw "Native version mismatch. Expected $ExpectedVersion in $Path"
     }
 }
 
@@ -62,7 +104,7 @@ function Copy-FileSet
     param(
         [string]$SourceDir,
         [string]$DestinationDir,
-        [string[]]$Extensions
+        [switch]$Win32
     )
 
     if (!(Test-Path -LiteralPath $SourceDir))
@@ -72,7 +114,9 @@ function Copy-FileSet
 
     New-Item -ItemType Directory -Path $DestinationDir -Force | Out-Null
 
-    $files = @(Get-ChildItem -LiteralPath $SourceDir -File | Where-Object { $Extensions -contains $_.Extension.ToLowerInvariant() })
+    $files = @(Get-ChildItem -LiteralPath $SourceDir -File -Filter "knmon-*" | Where-Object -FilterScript {
+        $_.Extension -in ".exe", ".dll" -and $_.Name -ne "knmon-ui.exe"
+    })
     if ($files.Count -eq 0)
     {
         throw "No release files found in $SourceDir"
@@ -83,6 +127,17 @@ function Copy-FileSet
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $DestinationDir $file.Name) -Force
     }
 
+    $machine = 0x8664
+    $agent = "knmon-agent64.dll"
+    if ($Win32)
+    {
+        $machine = 0x014C
+        $agent = "knmon-agent32.dll"
+    }
+    foreach ($required in "knmon-native-helper.exe", "knmon-collector.exe", $agent)
+    {
+        Assert-KnMonImage -Path (Join-Path $DestinationDir $required) -Machine $machine -ExpectedVersion $version
+    }
     return $files.Count
 }
 
@@ -104,31 +159,21 @@ function Copy-DirectoryIfPresent
 }
 
 $version = Read-KnMonVersionText
-$outputRoot = Join-Path $repoRoot $OutputDir
+$outputRoot = Get-FullPath -Path (Join-Path $repoRoot $OutputDir)
 $packageName = "KnWin32ApiMonitor-$version-$Configuration"
-$stageRoot = Join-Path $repoRoot ".tmp\release\$packageName"
+$stageRoot = Join-Path $repoRoot ".tmp\release\$packageName-$([Guid]::NewGuid().ToString('N'))"
 $zipPath = Join-Path $outputRoot "$packageName.zip"
 
 Assert-PathInsideRepo -Path $outputRoot
 Assert-PathInsideRepo -Path $stageRoot
 
-if (Test-Path -LiteralPath $stageRoot)
+if (!$Overwrite -and (Test-Path -LiteralPath $zipPath))
 {
-    Remove-Item -LiteralPath $stageRoot -Recurse -Force
+    throw "Release zip already exists: $zipPath. Use -Overwrite to replace it."
 }
 
-New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $stageRoot | Out-Null
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
-
-if (Test-Path -LiteralPath $zipPath)
-{
-    if (!$Overwrite)
-    {
-        throw "Release zip already exists: $zipPath. Use -Overwrite to replace it."
-    }
-
-    Remove-Item -LiteralPath $zipPath -Force
-}
 
 function Resolve-NativeOutputDir
 {
@@ -152,90 +197,81 @@ function Resolve-NativeOutputDir
     return $configuredDir
 }
 
-$x64Dir = Resolve-NativeOutputDir -BaseDir (Join-Path $repoRoot "build\native") -ConfigurationName $Configuration
-$x64Count = Copy-FileSet -SourceDir $x64Dir -DestinationDir $stageRoot -Extensions @(".exe", ".dll")
-
-$win32Count = 0
-if ($IncludeWin32)
+$pendingZip = Join-Path $outputRoot "$packageName-$([Guid]::NewGuid().ToString('N')).tmp.zip"
+try
 {
-    $win32Dir = Resolve-NativeOutputDir -BaseDir (Join-Path $repoRoot "build\native-win32") -ConfigurationName $Configuration
-    $win32Count = Copy-FileSet -SourceDir $win32Dir -DestinationDir (Join-Path $stageRoot "win32") -Extensions @(".exe", ".dll")
-}
+    $x64Dir = Resolve-NativeOutputDir -BaseDir (Join-Path $repoRoot "build\native") -ConfigurationName $Configuration
+    $x64Count = Copy-FileSet -SourceDir $x64Dir -DestinationDir $stageRoot
 
-$uiCopied = $false
-if (!$NoUi)
+    $win32Count = 0
+    if ($IncludeWin32)
+    {
+        $win32Dir = Resolve-NativeOutputDir -BaseDir (Join-Path $repoRoot "build\native-win32") -ConfigurationName $Configuration
+        $win32Count = Copy-FileSet -SourceDir $win32Dir -DestinationDir (Join-Path $stageRoot "win32") -Win32
+    }
+
+    $uiCopied = $false
+    $entryPoint = $null
+    if (!$NoUi)
+    {
+        # Build.ps1 uses an explicit x64 target. Plain Cargo builds use the host directory.
+        $tauriTargetRoot = Join-Path $repoRoot "apps\knmon-ui\src-tauri\target"
+        $profile = "release"
+        if ($Configuration -eq "Debug")
+        {
+            $profile = "debug"
+        }
+        $tauriDir = Join-Path $tauriTargetRoot "x86_64-pc-windows-msvc\$profile"
+        $entryPoint = "knmon-ui.exe"
+        if (!(Test-Path -LiteralPath (Join-Path $tauriDir $entryPoint) -PathType Leaf))
+        {
+            $tauriDir = Join-Path $tauriTargetRoot $profile
+        }
+        $desktop = Join-Path $tauriDir $entryPoint
+        Assert-KnMonImage -Path $desktop -Machine 0x8664
+        Copy-Item -LiteralPath $desktop -Destination $stageRoot
+        $uiCopied = Copy-DirectoryIfPresent -SourceDir (Join-Path $repoRoot "apps\knmon-ui\dist") -DestinationDir (Join-Path $stageRoot "ui")
+        $null = Copy-DirectoryIfPresent -SourceDir (Join-Path $tauriDir "bundle") -DestinationDir (Join-Path $stageRoot "bundle")
+    }
+
+    Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination $stageRoot
+    Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination $stageRoot
+    Copy-Item -LiteralPath $versionPath -Destination $stageRoot
+
+    $buildInfo = [ordered]@{
+        product = "KN Win32 API Monitor"
+        version = $version
+        configuration = $Configuration
+        createdAt = (Get-Date).ToUniversalTime().ToString("o")
+        nativeX64Files = $x64Count
+        nativeWin32Files = $win32Count
+        layout = "portable-flat"
+        entryPoint = $entryPoint
+        uiIncluded = $uiCopied
+        tauriIncluded = !$NoUi
+    }
+
+    $buildInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stageRoot "BUILD-INFO.json") -Encoding UTF8
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stageRoot, $pendingZip)
+    if ($Overwrite -and (Test-Path -LiteralPath $zipPath -PathType Leaf))
+    {
+        [System.IO.File]::Replace($pendingZip, $zipPath, [System.Management.Automation.Language.NullString]::Value)
+    }
+    else
+    {
+        [System.IO.File]::Move($pendingZip, $zipPath)
+    }
+}
+finally
 {
-    $uiCopied = Copy-DirectoryIfPresent -SourceDir (Join-Path $repoRoot "apps\knmon-ui\dist") -DestinationDir (Join-Path $stageRoot "ui")
+    if (Test-Path -LiteralPath $pendingZip -PathType Leaf)
+    {
+        Remove-Item -LiteralPath $pendingZip -Force
+    }
+    $resolvedStage = (Resolve-Path -LiteralPath $stageRoot).ProviderPath
+    Assert-PathInsideRepo -Path $resolvedStage
+    Remove-Item -LiteralPath $resolvedStage -Recurse -Force
 }
-
-$tauriCopied = $false
-if (!$NoUi)
-{
-    # Cross-target Tauri builds (tauri:build --target <triple>) place outputs
-    # under target\<triple>\release instead of target\release; collect exes
-    # and bundles from both layouts.
-    $tauriTargetRoot = Join-Path $repoRoot "apps\knmon-ui\src-tauri\target"
-    $tauriReleaseDirectories = @()
-    if (Test-Path -LiteralPath $tauriTargetRoot)
-    {
-        $tauriReleaseDirectories = @(
-            (Join-Path $tauriTargetRoot "release")
-        ) + @(Get-ChildItem -LiteralPath $tauriTargetRoot -Directory | ForEach-Object { Join-Path $_.FullName "release" })
-    }
-
-    $tauriExeFiles = @()
-    foreach ($tauriDirectory in $tauriReleaseDirectories)
-    {
-        if (Test-Path -LiteralPath $tauriDirectory)
-        {
-            $tauriExeFiles += @(Get-ChildItem -LiteralPath $tauriDirectory -File -Filter "*.exe")
-        }
-    }
-
-    if ($tauriExeFiles.Count -gt 0)
-    {
-        $tauriDestination = $stageRoot
-        New-Item -ItemType Directory -Path $tauriDestination -Force | Out-Null
-
-        foreach ($file in $tauriExeFiles)
-        {
-            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $tauriDestination $file.Name) -Force
-        }
-
-        $tauriCopied = $true
-    }
-
-    $bundleCopied = $false
-    foreach ($tauriDirectory in $tauriReleaseDirectories)
-    {
-        if (Copy-DirectoryIfPresent -SourceDir (Join-Path $tauriDirectory "bundle") -DestinationDir (Join-Path $stageRoot "bundle"))
-        {
-            $bundleCopied = $true
-        }
-    }
-
-    $tauriCopied = $tauriCopied -or $bundleCopied
-}
-
-Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination (Join-Path $stageRoot "README.md") -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $stageRoot "LICENSE") -Force
-Copy-Item -LiteralPath $versionPath -Destination (Join-Path $stageRoot "VERSION") -Force
-
-$buildInfo = [ordered]@{
-    product = "KN Win32 API Monitor"
-    version = $version
-    configuration = $Configuration
-    createdAt = (Get-Date).ToUniversalTime().ToString("o")
-    nativeX64Files = $x64Count
-    nativeWin32Files = $win32Count
-    layout = "portable-flat"
-    entryPoint = "knmon-ui.exe"
-    uiIncluded = $uiCopied
-    tauriIncluded = $tauriCopied
-}
-
-$buildInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stageRoot "BUILD-INFO.json") -Encoding UTF8
-
-Get-ChildItem -LiteralPath $stageRoot | Compress-Archive -DestinationPath $zipPath -Force
 
 Write-Host "Release package created: $zipPath"

@@ -1,4 +1,5 @@
-import type { AgentApiCallEvent, NativeTraceBatch, TraceEvent } from "./types";
+import type { AgentApiCallEvent, NativeTraceBatch, SessionReplayResult, TraceEvent } from "./types";
+import { serializeTraceLine } from "./session";
 import { createTraceEventFromAgentApiCall } from "./traceConversion";
 import { traceDisplayEventLimit } from "./traceIngestConfig";
 
@@ -85,7 +86,7 @@ export class TraceIngestState
     }
     for (const event of appended)
     {
-      const bytes = this.encoder.encode(JSON.stringify(event)).byteLength;
+      const bytes = this.encoder.encode(serializeTraceLine(event)).byteLength;
       this.retained.push({ eventId: event.eventId, bytes });
       this.bytes += bytes;
     }
@@ -115,12 +116,59 @@ export class TraceIngestClient
   private wire: TraceIngestRequest | null = null;
   private queued: TraceIngestRequest | null = null;
   private closed = false;
+  private replaySequence = 0;
   constructor(private send: (request: TraceIngestRequest) => void,
     private apply: (delta: TraceIngestDelta) => void, private fail: (message: string) => void) {}
 
   get busy(): boolean
   {
     return this.pending !== null || this.closed;
+  }
+
+  async replay(read: () => Promise<SessionReplayResult>, selectedEventId?: number): Promise<SessionReplayResult | null>
+  {
+    const epoch = this.epoch;
+    const request = ++this.replaySequence;
+    const stale = () => this.closed || request !== this.replaySequence || epoch !== this.epoch;
+    if (this.closed)
+    {
+      throw new Error("Trace ingest is unavailable.");
+    }
+    if (selectedEventId !== undefined && (!Number.isSafeInteger(selectedEventId) || selectedEventId <= 0))
+    {
+      throw new Error("Invalid replay event ID.");
+    }
+
+    // Keep the current window and drain cursor until a valid replacement is available.
+    let result: SessionReplayResult;
+    try
+    {
+      result = await read();
+    }
+    catch (error)
+    {
+      if (stale())
+      {
+        return null;
+      }
+      throw error;
+    }
+    if (stale())
+    {
+      return null;
+    }
+    if (!result.success || !result.session.success)
+    {
+      return result;
+    }
+    if (selectedEventId !== undefined && result.traceEvents[result.traceEvents.length - 1]?.eventId !== selectedEventId)
+    {
+      throw new Error("Replay window does not end at the requested event.");
+    }
+    const accepted = await this.submit({
+      type: "replace", events: result.traceEvents, selectedEventId, totalCapturedEvents: result.session.traceEventCount
+    }, epoch);
+    return accepted && request === this.replaySequence && this.epoch === epoch + 1 ? result : null;
   }
 
   submit(command: TraceIngestCommand, expectedEpoch = this.epoch): Promise<boolean>

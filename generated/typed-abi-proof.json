@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "observedAtUtc": "2026-11-20T23:37:10.215Z",
-  "windowsRelease": "10.0.26200",
+  "observedAtUtc": "2026-12-12T15:52:11.113Z",
+  "windowsRelease": "10.0.26300",
   "configuration": "Debug",
   "apiKeys": [
     "d2d1.dll!d2d1convertcolorspace",
@@ -12,7 +12,7 @@
     "user32.dll!enumchildwindows"
   ],
   "source": {
-    "sha256": "ef02f4927699d16ae98ca11ccdab3bcee01faa9e18e4d1f147fa6f0e35c03ffa",
+    "sha256": "041459e3a5f247495beac59f181071c89ae1ae5738c9a587c137d1426b3955cb",
     "files": [
       {
         "path": "apps/knmon-ui/src/traceConversion.ts",
@@ -464,7 +464,7 @@
       },
       {
         "path": "native/knmon-core/src/Controller.cpp",
-        "sha256": "009e788a42450c76ceb3e73e5fd16f67e14f6cb604170315fccdcdc1260795ac"
+        "sha256": "e2bdff86d6ca179b7d87722e90acace8c98ebe3c43a81df66d5cf958394c1090"
       },
       {
         "path": "native/knmon-core/src/TypedAbiPayload.inc",
@@ -856,7 +856,7 @@
       },
       {
         "path": "package.json",
-        "sha256": "cfab2ac0dd6f56b025e6a963f04092476b81a1bcd0ca1fd4a76c01fc312d5cd2"
+        "sha256": "60f71604914fa9c3353dedc262646296807d5608eac377e30d306fe12e2bbe95"
       },
       {
         "path": "samples/targets/dynamic-probe/src/main.cpp",
@@ -967,18 +967,18 @@
       "abiDifferential": "passed",
       "liveInjectionReplay": "passed",
       "binaries": {
-        "knmon-native-helper.exe": "85b60055112bfc182d7d90fe2e3be3098cf488c01096386aff9cc5955a3eaa3e",
-        "knmon-agent64.dll": "497e4dd92a675cc313ada3bbaa3b54b8198e6b213d7341b29af099b3dd6267e3",
+        "knmon-native-helper.exe": "39aecf546271b53858baad83faa89d8ccde287a5b83ceca6e74642ac7c11d9be",
+        "knmon-agent64.dll": "7bf28230aed5af62b7ef24dd4c6a0f9d7f16e155bdfef30706dd30d1f14ff2fd",
         "knmon-lifecycle-test-agent.dll": "ec9dbd39af669d93521d31b8d32c7a6e5a9d5f6242ba0f2b889278668b1be65f",
         "knmon-abi-differential-test.exe": "7a9ece684c6a8d73e8d40122c7f85fd114f4efe2a81cfab770c62209e15649cd",
         "knmon-typed-abi-target.exe": "307b32814b61d205193df1f402bc23498c8ef24c0152f5ef95e7b60d3455df11"
       },
       "systemDlls": {
         "oleaut32.dll": "3b1e3a9338a0d56dff16ad80423654eb6d63d16f0672666d5f7de6a90b7b1e86",
-        "d2d1.dll": "aee4ddaf33c66b32c81027e4b59d14c930d3dea35b932e02c8c160431c9923d4",
-        "user32.dll": "4f66c3c584276f7df0dbfb78332315990ef81276661c8eacd8ba93197931ff91"
+        "d2d1.dll": "de04b8df9038f2e1b1378c623be59f7c724e3467901522ad772f1705b8b2357f",
+        "user32.dll": "9e95e83a4877d9729d120f2305e34869e44c5ca6157c50bbeaa246dd345f2263"
       },
-      "ctestLogSha256": "e8dcce41b5e0a1e542851eab805c7010ad04d60978077e5538f3db40408ead87",
+      "ctestLogSha256": "9b45c76d019ab3f7c1b6e4bf293f8517c3f97891aee5d008886cca52e3964d21",
       "live": {
         "success": true,
         "apis": [
@@ -989,7 +989,7 @@
           "D2D1Vec3Length",
           "EnumChildWindows"
         ],
-        "helperSha256": "85b60055112bfc182d7d90fe2e3be3098cf488c01096386aff9cc5955a3eaa3e",
+        "helperSha256": "39aecf546271b53858baad83faa89d8ccde287a5b83ceca6e74642ac7c11d9be",
         "targetSha256": "307b32814b61d205193df1f402bc23498c8ef24c0152f5ef95e7b60d3455df11",
         "reportSha256": "87df97bfa710c1e84fed1b1e14c3d2103cf88b7ec70a4cd568e2a81a8ce2c323",
         "capturedEvents": 6
@@ -1005,18 +1005,18 @@
       "abiDifferential": "passed",
       "liveInjectionReplay": "passed",
       "binaries": {
-        "knmon-native-helper.exe": "d392f9695172dfb5cbe775a0de8b40dac23ae2f6362118269e53d09dbfa32f9f",
-        "knmon-agent32.dll": "7ff112dbbe2355827e309279aecbb7f4fa94be4c51581b1981ae66c83ddc7d85",
+        "knmon-native-helper.exe": "d0e84a21214611efcee21c76217b3379943ce2a36fb50b747bd494fc56dfb7f6",
+        "knmon-agent32.dll": "1d517b3083756e1f92a6e79ea64821ca546f50b26892c26bc7f5a738cf38380f",
         "knmon-lifecycle-test-agent.dll": "0089876cf1256752c7b3771d83d5c15daf02686c6f4f64c2464dd8fd3a021ff9",
         "knmon-abi-differential-test.exe": "65d2015488ccae1696b24a9942cbc1afeaf843d2f6b32c28ccbd913fde9033bd",
         "knmon-typed-abi-target.exe": "35fa833455a172e4d497c0f342d58fa2cb3e7e50df3c651109d3010d5a99137c"
       },
       "systemDlls": {
         "oleaut32.dll": "9491e87fd755280d5bf6236fd1fb1e180bdd7b859052ef94dd72606c47373fa8",
-        "d2d1.dll": "8ddb3343e154f5c58ee873c93b6c87fe9569fffc52e9ccf2af0e59fbfb14243e",
-        "user32.dll": "009912a61639dcaf593dcc99f97796df84adc5fb877461fa7d643d6afc9a0fb0"
+        "d2d1.dll": "a53ffb0e247e61611025bb79dd7c57c4c7e0410c4b27484545e4aeda4e233523",
+        "user32.dll": "0fe581f31a0dbf84cea60e796aeda5a74c35b8b4ad97f4238e41e772c12102ed"
       },
-      "ctestLogSha256": "c7be01ca6d9dad9712820cac06eabf167f87d696582536803aba4e39237b2ea9",
+      "ctestLogSha256": "89395608d30f3a250ee62b19a80a5e91fd551dfbb214a47aa551a79a9a5aa5ae",
       "live": {
         "success": true,
         "apis": [
@@ -1027,7 +1027,7 @@
           "D2D1Vec3Length",
           "EnumChildWindows"
         ],
-        "helperSha256": "d392f9695172dfb5cbe775a0de8b40dac23ae2f6362118269e53d09dbfa32f9f",
+        "helperSha256": "d0e84a21214611efcee21c76217b3379943ce2a36fb50b747bd494fc56dfb7f6",
         "targetSha256": "35fa833455a172e4d497c0f342d58fa2cb3e7e50df3c651109d3010d5a99137c",
         "reportSha256": "87df97bfa710c1e84fed1b1e14c3d2103cf88b7ec70a4cd568e2a81a8ce2c323",
         "capturedEvents": 6

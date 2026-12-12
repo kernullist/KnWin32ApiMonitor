@@ -2,6 +2,10 @@
 
 ![KN Win32 API Monitor screenshot](screenshot01.png)
 
+The [v0.1.0.5 release](https://github.com/kernullist/KnWin32ApiMonitor/releases/tag/v0.1.0.5)
+includes the x64 portable desktop. See the [changelog](docs/CHANGELOG.md) and
+[Windows validation matrix](docs/validation-matrix.md) for the tested configurations.
+
 KN Win32 API Monitor is a modern Windows 10/11 API monitoring workstation for
 security engineering, reverse engineering, debugging, and anti-cheat research.
 
@@ -126,7 +130,8 @@ Clone the repository and install JavaScript dependencies:
 ```powershell
 git clone https://github.com/kernullist/KnWin32ApiMonitor.git
 cd KnWin32ApiMonitor
-npm install
+npm run source:check
+npm ci
 ```
 
 Configure and build the native x64 tree:
@@ -148,8 +153,8 @@ Or use the repository build script:
 .\Build.ps1
 ```
 
-Release builds preserve `VERSION`. To deliberately increment its fourth component,
-pass `-BumpBuildVersion` alongside `-Release`:
+Release builds preserve `VERSION`. Add `-BumpBuildVersion` to the first Release
+build only when preparing a new build number.
 
 ```powershell
 .\Build.ps1 -Release
@@ -158,8 +163,7 @@ pass `-BumpBuildVersion` alongside `-Release`:
 Optional Win32/x86 native build:
 
 ```powershell
-cmake -S native -B build/native-win32 -A Win32
-cmake --build build/native-win32 --config Debug
+.\Build.ps1 -SkipUi -Win32
 ```
 
 ## Run
@@ -178,6 +182,23 @@ npm run dev
 
 Browser/Vite mode is useful for UI work, but native launch/attach actions
 require the Tauri desktop runtime and built native helper binaries.
+
+## Open and export saved sessions
+
+1. In the desktop toolbar, choose **Open session** and select the session
+   directory containing `manifest.json`. A `.knapm` session is a directory.
+2. The helper validates the session before replacing the current view. Canceling
+   the picker or failing validation leaves the current trace in place. A search
+   hit loads a window ending at that event. Opening a folder or a hit clears
+   display filters so the new selection can be seen.
+3. **Export JSONL** saves all retained rows, including rows hidden by display
+   filters. The size shown for the session measures this UTF-8 export. Replay
+   requests at most 5,000 events and 6 MiB of trace data. Use the trace index to
+   find earlier events and keep the original session for the complete history.
+4. **Call Tree** shows process-local root call IDs when available. Missing IDs
+   appear as `#?`. Nested calls are unavailable in the current capture format.
+
+## Local app control
 
 Use the root scripts when you want simple local app control:
 
@@ -271,10 +292,15 @@ Run the broad API exerciser target smoke:
 npm run api-exerciser:smoke
 ```
 
-Run all available repository verification:
+Run the repository verification suite, native tests and packaging checks after
+building the Debug trees.
 
 ```powershell
 npm run verify
+ctest --test-dir build/native -C Debug --output-on-failure
+ctest --test-dir build/native-win32 -C Debug --output-on-failure
+cargo test --locked --manifest-path apps/knmon-ui/src-tauri/Cargo.toml
+.\tools\source\verify-release.ps1
 ```
 
 Additional focused native smokes are available under `tools/native-smoke/`.
@@ -301,9 +327,10 @@ Generated agent hook definitions. required=332 manual=326 typed=6 generated_gene
 
 ## Release Package
 
-Create a ZIP package from existing Release build outputs:
+Build the desktop and native binaries from the same checkout, then create the ZIP.
 
 ```powershell
+.\Build.ps1 -Release
 .\Release.ps1
 ```
 
@@ -317,7 +344,10 @@ The ZIP is written under `dist\release\`. Extract it and run
 `knmon-ui.exe` from the extracted folder. The x64 native helper, agent, and
 collector binaries are copied beside the desktop executable so the app can run
 without repo-relative paths. Optional Win32/x86 binaries are copied under
-`win32\`.
+`win32\`. The package selects the x64 Tauri executable first and falls back to
+the host build only when its PE architecture is x64. Required native binaries
+must match `VERSION`. Use `-NoUi` for a native-only archive without a desktop
+entry point. `-Overwrite` replaces an existing ZIP after compression succeeds.
 
 ## License
 

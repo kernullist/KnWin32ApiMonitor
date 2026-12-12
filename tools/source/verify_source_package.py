@@ -24,8 +24,9 @@ def main():
     (fixture / "payload.txt").write_bytes(b"Original fixture payload.\n")
 
     def git(*args):
+        # The isolated commit also runs the user's configured Git hooks.
         return subprocess.run(["git", "-c", "user.name=kernullist", "-c", "user.email=gloryo@naver.com", *args],
-                              cwd=fixture, check=True, capture_output=True, timeout=15)
+                              cwd=fixture, check=True, capture_output=True, timeout=90 if args[0] == "commit" else 15)
 
     def package(name, dirty=False):
         archive = output / (name + ".zip")

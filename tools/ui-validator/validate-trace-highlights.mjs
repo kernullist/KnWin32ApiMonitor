@@ -147,7 +147,7 @@ assertEqual(summaryById(state, "decode-failure").clauses, [
   { field: "decodeStatus", operator: "equals", value: "unreadable_memory" }
 ], "decode clauses");
 assertEqual(summaryById(state, "slow-call").clauses, [
-  { field: "durationUs", operator: "greater_than", value: "299" }
+  { field: "durationUs", operator: "greater_or_equal", value: "300" }
 ], "slow clauses");
 assertEqual(summaryById(state, "metadata-quality").matchMode, "any", "metadata match mode");
 assertEqual(summaryById(state, "metadata-quality").clauses.some((clause) => clause.field === "module" && clause.operator === "missing"), true, "metadata missing clause");
@@ -157,7 +157,7 @@ assertEqual(summaryById(state, "coverage-hint").clauses.some((clause) => clause.
 
 const highThresholdState = buildTraceHighlightState(events, 500);
 assertEqual(summaryById(highThresholdState, "slow-call").count, 1, "slow threshold change");
-assertEqual(summaryById(highThresholdState, "slow-call").clauses[0].value, "499", "slow threshold clause change");
+assertEqual(summaryById(highThresholdState, "slow-call").clauses[0].value, "500", "slow threshold clause change");
 
 assertEqual(compareTraceHighlightSeverity("critical", "warning") < 0, true, "critical sorts before warning");
 assertEqual(compareTraceHighlightSeverity("muted", "info") > 0, true, "muted sorts after info");

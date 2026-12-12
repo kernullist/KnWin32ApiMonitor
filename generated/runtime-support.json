@@ -19,8 +19,8 @@
     ],
     "status": "verified",
     "configuration": "Debug",
-    "windowsRelease": "10.0.26200",
-    "sourceSha256": "ef02f4927699d16ae98ca11ccdab3bcee01faa9e18e4d1f147fa6f0e35c03ffa"
+    "windowsRelease": "10.0.26300",
+    "sourceSha256": "041459e3a5f247495beac59f181071c89ae1ae5738c9a587c137d1426b3955cb"
   },
   "defaultBlockedReason": "unverified_generated_abi",
   "architectures": {

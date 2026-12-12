@@ -1,5 +1,32 @@
 # Executed Windows validation matrix
 
+## v0.1.0.5 on 2026-12-13 KST
+
+Executed on Windows 10.0.26300 with Node 24.21.0, Rust 1.96.0, MSVC
+19.44.35229, Windows SDK 10.0.26100.0 and CMake 3.30.2. The CMake version
+differs from the reproduction baseline in `toolchain.json`.
+
+| Check | Observed result |
+|---|---|
+| Native build and CTest | x64 Debug 26/26, Win32 Debug 26/26, x64 Release 26/26 |
+| Typed ABI evidence | Six APIs verified on both Debug architectures. The runtime support manifest was regenerated from these runs. |
+| `npm run verify` | Passed, including 32 UI unit tests and the 200,000-row ingest validator |
+| Desktop Rust tests | 6/6 using the locked Tauri manifest |
+| Backend Rust tests | 21/21 using the extracted x64 Release helper for both integration cases, with the crate and fixtures copied to an isolated build directory |
+| x64 desktop interaction | Release Tauri UI with Debug native tools, default preview 250 events and arguments-only 260 events. Both ran with stack capture off. |
+| Folder replay | Simulated folder picker with the real x64 Release helper. A valid session loaded and canceled or invalid selections preserved the window. |
+| Large session | All 12,000 events indexed from 12 chunks, 742 retained under the byte limit. Selected-event replay and corrupt-tail rejection passed. |
+| Storage and identity | 282 Zstandard interoperability cases, record identity and lossless export passed. Session readiness passed for retained, streaming and failed launches. |
+| Native input and arithmetic | 2,544 JSON comparisons, 228 session cases, 6,331 QPC comparisons, 97 detail options and 24 stack options passed |
+| Decoder and daemon checks | Generated decoder smoke passed on both Debug architectures. Recovery plan, apply and persistent daemon smokes passed on x64 Debug. |
+| Packaging | Windows PowerShell 5.1 and PowerShell 7.7 passed the release fixture. The ZIP contained 33 x64 PE files matching the build outputs. The isolated source package provenance check passed with Python 3.12. |
+
+The desktop interaction runs exercised filtering, stopping and JSONL export.
+The native folder picker itself was not automated. Neither the Win32 Release
+runtime nor additional Windows builds were tested for this release.
+
+## September 2026 baseline
+
 Observed on 2026-09-20 and 2026-09-21, Windows 10.0.26200, with the compiler/SDK versions in
 `toolchain.json`. Rows describe executed checks, not certification of every
 Windows 10/11 release or every API input.

@@ -126,7 +126,7 @@ const detailColumns: ColumnConfig[] = [
 ];
 
 type ReplaySource =
-  | { kind: "catalog"; label: string; path: string; validationStatus: string };
+  | { kind: "catalog" | "folder" | "index"; label: string; path: string; validationStatus: string };
 
 type ProcessExitNotice = {
   sessionId: string;
@@ -781,6 +781,12 @@ function App() {
 
   function postTraceIngest(command: TraceIngestCommand, epoch = traceIngestClient.current?.epoch): Promise<boolean>
   {
+    if (command.type === "reset")
+    {
+      setLastSession(null);
+      setDroppedCount(0);
+      setReplaySource(null);
+    }
     return traceIngestClient.current?.submit(command, epoch) ?? Promise.resolve(false);
   }
 
@@ -1002,10 +1008,6 @@ function App() {
     streamBatchCursors.current[latest.sessionId] = latest.batchSequence;
   }
 
-  function replaceTraceEvents(nextEvents: TraceEvent[], selectedId?: number, totalCapturedEvents?: number) {
-    postTraceIngest({ type: "replace", events: nextEvents, selectedEventId: selectedId, totalCapturedEvents });
-  }
-
   async function handleLoadNativeTargets() {
     setNativeBusy(true);
 
@@ -1118,13 +1120,16 @@ function App() {
     });
   }, [events, filter, quickApiFilter, quickModuleFilter, quickParameterFilter, compiledTraceQuery]);
 
-  const selectedTraceIndex = useMemo(
-    () => filteredEvents.findIndex((event) => event.eventId === selectedEventId),
-    [filteredEvents, selectedEventId]
-  );
-  const selectedEvent = selectedTraceIndex >= 0
-    ? filteredEvents[selectedTraceIndex]
-    : filteredEvents[0] ?? events.find((event) => event.eventId === selectedEventId) ?? events[0];
+  const selectedTraceIndex = useMemo(() =>
+  {
+    const index = filteredEvents.findIndex((event) => event.eventId === selectedEventId);
+    if (index >= 0 || filteredEvents.length === 0)
+    {
+      return index;
+    }
+    return traceAutoScroll ? filteredEvents.length - 1 : 0;
+  }, [filteredEvents, selectedEventId, traceAutoScroll]);
+  const selectedEvent = filteredEvents[selectedTraceIndex];
   const stackObservation = selectedEvent ? describeStackObservation(selectedEvent) : null;
   const selectedEventHighlight = selectedEvent
     ? traceHighlightState.eventHighlightsById.get(selectedEvent.eventId) ?? null
@@ -1225,7 +1230,7 @@ function App() {
       return;
     }
 
-    const latestEvent = filteredEvents[filteredEvents.length - 1] ?? events[events.length - 1];
+    const latestEvent = filteredEvents[filteredEvents.length - 1];
     if (!latestEvent) {
       return;
     }
@@ -1479,11 +1484,15 @@ function App() {
     };
   }, [drainNativeSession?.sessionId, drainNativeSession?.sessionState]);
 
-  function handleClear() {
+  function handleClear()
+  {
+    if (traceSessionId.current && terminalDrainCompleted.has(traceSessionId.current))
+    {
+      traceSessionId.current = null;
+    }
     traceViewMode.current = "live";
     selectedEventIdRef.current = 0;
     void postTraceIngest({ type: "reset" });
-    setReplaySource(null);
     setProcessExitNotice(null);
     setTerminalDrainCompleted(new Set());
     setTraceDrainFailedSession(null);
@@ -1504,7 +1513,6 @@ function App() {
     {
       return;
     }
-    setReplaySource(null);
     setNativeBusy(true);
     setLaunchSession(null);
     setProcessExitNotice(null);
@@ -1822,96 +1830,99 @@ function App() {
     }
   }
 
-  async function handleReplayTraceIndexEvent(event: NativeTraceIndexEvent) {
-    traceViewMode.current = "replay";
-    const reset = postTraceIngest({ type: "reset" });
-    const replayEpoch = traceIngestClient.current?.epoch;
-    if (!await reset || replayEpoch !== traceIngestClient.current?.epoch)
+  async function handleOpenSession()
+  {
+    const client = traceIngestClient.current;
+    if (!client)
     {
       return;
     }
+    const epoch = client.epoch;
     setNativeBusy(true);
-    setSelectedTraceIndexEventKey(traceIndexEventKey(event));
-
-    try {
-      appendOutput([makeAuditEvent("trace_index_replay_requested", "replay_session_path", `Trace hit replay requested for ${event.api} event ${event.eventId} from ${event.sessionPath}.`)]);
-      const result = await replaySessionPath(event.sessionPath, event.eventId);
-      if (replayEpoch !== traceIngestClient.current?.epoch)
+    try
+    {
+      const path = await openDialog({ title: "Open session folder", directory: true, multiple: false });
+      if (typeof path === "string" && path && client === traceIngestClient.current && epoch === client.epoch)
       {
-        return;
+        await handleReplay(path);
       }
-      setBackendMode(result.backendMode);
-      setLastSession(result.session);
-      setDroppedCount(result.session.droppedEvents);
-      replaceTraceEvents(result.traceEvents, event.eventId, result.session.traceEventCount);
-      setReplaySource({
-        kind: "catalog",
-        label: traceIndexEventLabel(event),
-        path: event.sessionPath,
-        validationStatus: result.session.success ? "valid" : "invalid"
-      });
-      appendOutput([
-        makeAuditEvent(
-          result.success ? "trace_index_replayed" : "trace_index_replay_failed",
-          "replay_session_path",
-          `${result.message}; path=${event.sessionPath}; hit=${event.api}#${event.eventId}; traceEvents=${result.traceEvents.length}`,
-          result.session.win32ErrorCode
-        )
-      ]);
-      setInspectorTab("output");
-    } catch (error) {
+    }
+    catch (error)
+    {
       const message = error instanceof Error ? error.message : String(error);
-      appendOutput([makeAuditEvent("trace_index_replay_blocked", "replay_session_path", message)]);
+      appendOutput([makeAuditEvent("session_dialog_failed", "dialog.open", message)]);
       setInspectorTab("output");
-    } finally {
+    }
+    finally
+    {
       setNativeBusy(false);
     }
   }
 
-  async function handleReplayCatalogRow(row: NativeSessionCatalogRow) {
-    traceViewMode.current = "replay";
-    const reset = postTraceIngest({ type: "reset" });
-    const replayEpoch = traceIngestClient.current?.epoch;
-    if (!await reset || replayEpoch !== traceIngestClient.current?.epoch)
+  async function handleReplay(entry: NativeSessionCatalogRow | NativeTraceIndexEvent | string)
+  {
+    const client = traceIngestClient.current;
+    if (!client)
     {
       return;
     }
+    const isFolder = typeof entry === "string";
+    const isHit = !isFolder && "eventId" in entry;
+    const source = isFolder ? "session_folder" : isHit ? "trace_index" : "session_catalog";
+    const path = isFolder ? entry : isHit ? entry.sessionPath : entry.path;
+    const label = isFolder ? fileNameFromPath(path) : isHit ? traceIndexEventLabel(entry) : catalogRowLabel(entry);
+    const selectedId = isHit ? entry.eventId : undefined;
+    const operation = "replay_session_path";
     setNativeBusy(true);
-    setSelectedCatalogPath(row.path);
+    if (isHit)
+    {
+      setSelectedTraceIndexEventKey(traceIndexEventKey(entry));
+    }
+    else if (!isFolder)
+    {
+      setSelectedCatalogPath(path);
+    }
 
-    try {
-      appendOutput([makeAuditEvent("session_catalog_replay_requested", "replay_session_path", `Catalog replay requested for ${row.path}.`)]);
-      const result = await replaySessionPath(row.path);
-      if (replayEpoch !== traceIngestClient.current?.epoch)
+    try
+    {
+      appendOutput([makeAuditEvent(`${source}_replay_requested`, operation, `Replay requested for ${label} from ${path}.`)]);
+      const result = await client.replay(() => replaySessionPath(path, selectedId), selectedId);
+      if (!result)
       {
         return;
       }
-      setBackendMode(result.backendMode);
-      setLastSession(result.session);
-      setDroppedCount(result.session.droppedEvents);
-      replaceTraceEvents(result.traceEvents, undefined, result.session.traceEventCount);
-      setReplaySource({
-        kind: "catalog",
-        label: catalogRowLabel(row),
-        path: row.path,
-        validationStatus: row.validationStatus
-      });
-      appendOutput([
-        makeAuditEvent(
-          result.success ? "session_catalog_replayed" : "session_catalog_replay_failed",
-          "replay_session_path",
-          `${result.message}; path=${row.path}; traceEvents=${result.traceEvents.length}; dropped=${result.session.droppedEvents}; validation=${row.validationStatus}`,
-          result.session.win32ErrorCode
-        )
-      ]);
+      const success = result.success && result.session.success;
+      if (success)
+      {
+        traceViewMode.current = "replay";
+        setBackendMode(result.backendMode);
+        setLastSession(result.session);
+        setDroppedCount(result.session.droppedEvents);
+        const kind = isFolder ? "folder" : isHit ? "index" : "catalog";
+        setReplaySource({ kind, label, path, validationStatus: "valid" });
+        if (isHit || isFolder)
+        {
+          setTraceQueryClauses([]);
+          setFilter("");
+          clearQuickTraceFilters();
+        }
+      }
+      appendOutput([makeAuditEvent(
+        success ? `${source}_replayed` : `${source}_replay_failed`,
+        operation,
+        `${result.message}; path=${path}; label=${label}; traceEvents=${result.traceEvents.length}; dropped=${result.session.droppedEvents}`,
+        result.session.win32ErrorCode
+      )]);
       setInspectorTab("output");
-    } catch (error) {
+    }
+    catch (error)
+    {
       const message = error instanceof Error ? error.message : String(error);
-      // Keep the current trace on failure: resetting here would wipe a live
-      // session exactly when something already went wrong.
-      appendOutput([makeAuditEvent("session_catalog_replay_blocked", "replay_session_path", message)]);
+      appendOutput([makeAuditEvent(`${source}_replay_blocked`, operation, message)]);
       setInspectorTab("output");
-    } finally {
+    }
+    finally
+    {
       setNativeBusy(false);
     }
   }
@@ -1937,7 +1948,6 @@ function App() {
     {
       return;
     }
-    setReplaySource(null);
     setNativeBusy(true);
     setAttachResult(null);
     setProcessExitNotice(null);
@@ -1987,7 +1997,6 @@ function App() {
     {
       return;
     }
-    setReplaySource(null);
     setNativeBusy(true);
     setProcessExitNotice(null);
 
@@ -2058,7 +2067,6 @@ function App() {
     {
       return;
     }
-    setReplaySource(null);
     setNativeBusy(true);
     setProcessTreeResult(null);
     setProcessExitNotice(null);
@@ -2178,10 +2186,10 @@ function App() {
           </button>
         </div>
         <div className="toolbar utility-toolbar" aria-label="Session toolbar">
-          <button className="tool-button" type="button" title="Open session">
+          <button className="tool-button" type="button" title="Open session" onClick={handleOpenSession} disabled={nativeBusy || launchDialogOpen}>
             <FolderOpen size={15} />
           </button>
-          <button className="tool-button" type="button" title="Export JSONL" onClick={() => downloadJsonl(events)} disabled={traceTailDraining}>
+          <button className="tool-button" type="button" title="Export JSONL" aria-label="Export retained rows as JSONL" onClick={() => downloadJsonl(events)} disabled={traceTailDraining || events.length === 0}>
             <Download size={15} />
           </button>
           <button className="tool-button" type="button" title="Refresh process list" onClick={handleLoadNativeTargets} disabled={nativeBusy}>
@@ -2691,7 +2699,7 @@ function App() {
                             <span>{row.lastValidatedUtc || "not validated"}</span>
                             <small>{row.path}</small>
                           </button>
-                          <button type="button" className="tool-button" onClick={() => handleReplayCatalogRow(row)} disabled={nativeBusy}>
+                          <button type="button" className="tool-button" onClick={() => handleReplay(row)} disabled={nativeBusy}>
                             <FolderOpen size={13} />
                             <span>Replay</span>
                           </button>
@@ -2789,7 +2797,7 @@ function App() {
                                 <span>{event.durationUs} us</span>
                                 <small>{event.excerpt}</small>
                               </button>
-                              <button type="button" className="tool-button" onClick={() => handleReplayTraceIndexEvent(event)} disabled={nativeBusy}>
+                              <button type="button" className="tool-button" onClick={() => handleReplay(event)} disabled={nativeBusy}>
                                 <FolderOpen size={13} />
                                 <span>Replay</span>
                               </button>
@@ -2922,7 +2930,7 @@ function App() {
               </label>
               <span>{filteredEvents.length}/{events.length} rows</span>
               <span>{totalTraceEventCount} total</span>
-              {trimmedTraceEventCount > 0 ? <span>last {events.length} shown</span> : null}
+              {trimmedTraceEventCount > 0 ? <span>{events.length} retained</span> : null}
               {traceCounts.notIngested > 0 ? <span>{traceCounts.notIngested} not ingested</span> : null}
               <span>DOM {visibleTraceEvents.length}</span>
               {activeCurrentLogFilterCount > 0 ? <span>{activeCurrentLogFilterCount} filters</span> : null}
@@ -2977,6 +2985,12 @@ function App() {
               <div className="view-rule-strip">
                 <Filter size={13} />
                 <span>{traceQueryMatchMode}; {compiledTraceQuery.activeClauseCount} view rules; {compiledTraceQuery.invalidClauses.length} invalid</span>
+              </div>
+            ) : null}
+            {traceMode === "call-tree" ? (
+              <div className="view-rule-strip">
+                <GitBranch size={13} />
+                <span>Root calls only. Nested calls are unavailable. Call IDs are local to each process.</span>
               </div>
             ) : null}
             <div className="highlight-panel">
@@ -3212,7 +3226,9 @@ function App() {
                       <span>{event.pid}</span>
                       <span>{event.tid}</span>
                       <span>{event.module}</span>
-                      <span className="api-cell">{event.api}</span>
+                      <span className="api-cell" title={traceMode === "call-tree" ? event.api : undefined}>
+                        {traceMode === "call-tree" ? `#${event.callId ?? "?"} ` : ""}{event.api}
+                      </span>
                       <span className="args-cell">{compactArgs(event)}</span>
                       <span>{event.returnValue}</span>
                       <span className={event.error ? "error-cell" : ""}>{event.error ? `${event.error.code} = ${event.error.message}` : ""}</span>

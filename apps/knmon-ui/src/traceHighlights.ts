@@ -66,6 +66,7 @@ const severityRank: Record<TraceHighlightSeverity, number> = {
 };
 
 const unknownTextValues = new Set(["unknown", "(unknown)", "<unknown>", "n/a", "na", "none", "-"]);
+const winsockApis = ["socket", "connect", "send", "recv", "sendto", "recvfrom", "getaddrinfo"];
 
 function normalizedDurationThreshold(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
@@ -122,7 +123,8 @@ function highSignalApiReason(event: TraceEvent): string | null {
     return "RPC binding API family";
   }
 
-  if (["socket", "connect", "send", "recv", "sendto", "recvfrom", "getaddrinfo"].includes(apiLower)) {
+  if (winsockApis.includes(apiLower))
+  {
     return "Winsock networking API family";
   }
 
@@ -182,11 +184,7 @@ function coverageHintClauses(): Array<Omit<TraceQueryClause, "id">> {
     { field: "api", operator: "starts_with", value: "WinHttp" },
     { field: "api", operator: "starts_with", value: "Internet" },
     { field: "api", operator: "starts_with", value: "Rpc" },
-    { field: "api", operator: "equals", value: "socket" },
-    { field: "api", operator: "equals", value: "connect" },
-    { field: "api", operator: "equals", value: "send" },
-    { field: "api", operator: "equals", value: "recv" },
-    { field: "api", operator: "equals", value: "getaddrinfo" }
+    ...winsockApis.map((value): Omit<TraceQueryClause, "id"> => ({ field: "api", operator: "equals", value }))
   ];
 }
 
@@ -248,7 +246,7 @@ export const builtinTraceHighlightRules: TraceHighlightRule[] = [
       return {
         matchMode: "all",
         clauses: [
-          { field: "durationUs", operator: "greater_than", value: String(Math.max(0, context.durationThresholdUs - 1)) }
+          { field: "durationUs", operator: "greater_or_equal", value: String(context.durationThresholdUs) }
         ]
       };
     }

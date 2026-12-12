@@ -109,7 +109,7 @@ Write-Host "Version: $versionText"
 $nativeBuildDirName = if ($Win32) { "native-win32" } else { "native" }
 $nativeBuildDir = Join-Path $repoRoot "build\$nativeBuildDirName"
 
-if ($Clean)
+if ($Clean -and !$SkipNative)
 {
     Assert-PathInsideRepo -Path $nativeBuildDir
     if (Test-Path -LiteralPath $nativeBuildDir)

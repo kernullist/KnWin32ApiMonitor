@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "daemon-recovery-fixture.ps1")
 
 function Get-DeadPid
 {
@@ -51,6 +52,7 @@ function Write-DaemonRecord
         durationMs = 30000
     }
 
+    $record.knapmPath = New-KnMonDaemonFixture -RuntimeDir $RuntimeDir -FixturePath $KnapmPath -Record $record
     $recordPath = Join-Path $sessionsDir "$SessionId.json"
     $recordJson = $record | ConvertTo-Json -Depth 8
     [System.IO.File]::WriteAllText(($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($recordPath)), $recordJson, (New-Object System.Text.UTF8Encoding($false)))

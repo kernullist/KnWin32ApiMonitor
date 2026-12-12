@@ -113,7 +113,7 @@ export function buildTraceThreadGroups(events: TraceEvent[], durationThresholdUs
   }>();
 
   for (const event of events) {
-    const id = `${event.pid}:${event.tid}:${event.process}`;
+    const id = `${event.pid}:${event.tid}:${event.process.trim().toLowerCase()}`;
     const current = groups.get(id);
     const group = current ?? {
       pid: event.pid,
@@ -169,7 +169,7 @@ export function buildTraceThreadGroups(events: TraceEvent[], durationThresholdUs
       eventIds: group.eventIds,
       samples: group.samples,
       clauses: [
-        { field: "process", operator: "equals", value: group.process },
+        { field: "process", operator: group.process.trim() ? "equals" : "missing", value: group.process },
         { field: "pid", operator: "equals", value: String(group.pid) },
         { field: "tid", operator: "equals", value: String(group.tid) }
       ] satisfies Array<Omit<TraceQueryClause, "id">>
@@ -189,7 +189,7 @@ export function buildTraceThreadGroups(events: TraceEvent[], durationThresholdUs
 
 export function chooseTimelineBucketSizeMs(spanMs: number, targetBucketCount = 36): number {
   const safeSpan = Number.isFinite(spanMs) ? Math.max(0, spanMs) : 0;
-  const safeTarget = Math.max(1, Math.trunc(targetBucketCount));
+  const safeTarget = Number.isFinite(targetBucketCount) ? Math.max(1, Math.trunc(targetBucketCount)) : 36;
   const rawSize = safeSpan <= 0 ? 1 : safeSpan / safeTarget;
   const niceSizes = [
     1,
@@ -211,7 +211,7 @@ export function chooseTimelineBucketSizeMs(spanMs: number, targetBucketCount = 3
     600000
   ];
 
-  return niceSizes.find((size) => size >= rawSize) ?? niceSizes[niceSizes.length - 1];
+  return niceSizes.find((size) => size >= rawSize) ?? Math.ceil(rawSize / 600000) * 600000;
 }
 
 export function buildTraceTimeline(events: TraceEvent[], durationThresholdUs: number, targetBucketCount = 36): TraceTimelineView {
@@ -241,12 +241,21 @@ export function buildTraceTimeline(events: TraceEvent[], durationThresholdUs: nu
   }>();
 
   for (const event of events) {
-    const bucketIndex = Math.max(0, Math.floor((event.relativeTimeMs - startRelativeTimeMs) / bucketSizeMs));
+    let bucketIndex = Math.max(0, Math.floor((event.relativeTimeMs - startRelativeTimeMs) / bucketSizeMs));
+    // Subtraction can round across a boundary. Compare against the same endpoints as the filter.
+    if (bucketIndex > 0 && event.relativeTimeMs < startRelativeTimeMs + bucketIndex * bucketSizeMs)
+    {
+      bucketIndex -= 1;
+    }
+    else if (event.relativeTimeMs >= startRelativeTimeMs + (bucketIndex + 1) * bucketSizeMs)
+    {
+      bucketIndex += 1;
+    }
     const bucketStart = startRelativeTimeMs + bucketIndex * bucketSizeMs;
     const current = buckets.get(bucketIndex);
     const bucket = current ?? {
       startRelativeTimeMs: bucketStart,
-      endRelativeTimeMs: bucketStart + bucketSizeMs,
+      endRelativeTimeMs: startRelativeTimeMs + (bucketIndex + 1) * bucketSizeMs,
       errorCount: 0,
       decodeFailureCount: 0,
       slowCallCount: 0,
@@ -297,7 +306,7 @@ export function buildTraceTimeline(events: TraceEvent[], durationThresholdUs: nu
           eventIds: bucket.eventIds,
           samples: bucket.samples,
           clauses: [
-            { field: "relativeTimeMs", operator: "greater_than", value: String(bucket.startRelativeTimeMs - 0.001) },
+            { field: "relativeTimeMs", operator: "greater_or_equal", value: String(bucket.startRelativeTimeMs) },
             { field: "relativeTimeMs", operator: "less_than", value: String(bucket.endRelativeTimeMs) }
           ] satisfies Array<Omit<TraceQueryClause, "id">>
         };
